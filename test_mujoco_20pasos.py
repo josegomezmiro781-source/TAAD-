@@ -181,3 +181,43 @@ def ejecutar_prueba_sensor_congelado(xml_path: str | None = None) -> dict:
     bloqueado = (not boot.ok) and boot.motivo.startswith("BLOQUEO_3_ACOPLO")
     print("SENSOR_CONGELADO test:", {"ok": boot.ok, "motivo": boot.motivo, "cero_escrito": bool(cero_escrito)})
     return {"ok": boot.ok, "motivo": boot.motivo, "bloqueado": bloqueado}
+
+
+def ejecutar_prueba_retardo_bus(xml_path: str | None = None) -> dict:
+    """Verifica el arranque con retraso_bus=True y purga de 3 ciclos."""
+    if banco.mujoco is None:
+        raise RuntimeError("Instala mujoco para ejecutar esta prueba.")
+
+    model = (
+        banco.mujoco.MjModel.from_xml_path(xml_path)
+        if xml_path
+        else banco.mujoco.MjModel.from_xml_string(banco.XML_MINIMO_6_ACT)
+    )
+    data = banco.mujoco.MjData(model)
+    banco.mujoco.mj_forward(model, data)
+
+    enlace = banco.EnlaceCtrlMujoco(model, data, banco.VigilanciaEnlace())
+    lect = banco.leer_lecturas_mujoco(model, data)
+    cero_escrito = []
+
+    boot = banco.arrancar_hardware_taad(
+        lect,
+        {k: 25.0 for k in banco.FAMILIAS_ARRANQUE},
+        lambda v: cero_escrito.append(list(v)),
+        retraso_bus=True,
+        ciclos_purga=3,
+    )
+    print(
+        "RETARDO_BUS test:",
+        {
+            "ok": boot.ok,
+            "motivo": boot.motivo,
+            "energia_purga": round(boot.energia_purga, 4),
+            "cero_escrito": bool(cero_escrito),
+        },
+    )
+    return {
+        "ok": boot.ok,
+        "motivo": boot.motivo,
+        "energia_purga": boot.energia_purga,
+    }
