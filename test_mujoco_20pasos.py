@@ -100,3 +100,84 @@ def ejecutar_20_pasos_estrés(
 
 if __name__ == "__main__":
     ejecutar_20_pasos_estrés()
+
+
+def ejecutar_prueba_agotado_rearmes(xml_path: str | None = None) -> dict:
+    """Verifica que tras max_rearmes=1 el sistema bloquea con AGOTADO_REARMES."""
+    if banco.mujoco is None:
+        raise RuntimeError("Instala mujoco para ejecutar esta prueba.")
+
+    model = (
+        banco.mujoco.MjModel.from_xml_path(xml_path)
+        if xml_path
+        else banco.mujoco.MjModel.from_xml_string(banco.XML_MINIMO_6_ACT)
+    )
+    data = banco.mujoco.MjData(model)
+    banco.mujoco.mj_forward(model, data)
+
+    vig = banco.VigilanciaEnlace(
+        rearme=banco.RearmeControlado(
+            ciclos_enfriamiento=1,
+            max_rearmes=1,
+        )
+    )
+    enlace = banco.EnlaceCtrlMujoco(model, data, vig)
+    lect = banco.leer_lecturas_mujoco(model, data)
+
+    boot = banco.arrancar_hardware_taad(
+        lect,
+        {k: 20.0 for k in banco.FAMILIAS_ARRANQUE},
+        lambda _v: enlace.escribir_cero(),
+    )
+    vig.armar_desde_boot(boot)
+    a_act, d_act = list(boot.a), list(boot.deriva)
+
+    motivos_rearme = []
+    for paso in range(1, 8):
+        calores = [90.0 if paso in (2, 5) else 25.0] + [20.0] * (banco.NODOS - 1)
+        ok, mot = enlace.aplicar_paso(a_act, d_act, calores)
+        if not ok:
+            r_ok, r_mot, r_boot = vig.intentar_rearme(
+                lect,
+                {k: 30.0 for k in banco.FAMILIAS_ARRANQUE},
+                lambda _v: enlace.escribir_cero(),
+            )
+            motivos_rearme.append((paso, r_ok, r_mot))
+            if r_ok and r_boot is not None:
+                a_act, d_act = list(r_boot.a), list(r_boot.deriva)
+        banco.mujoco.mj_step(model, data)
+        lect = banco.leer_lecturas_mujoco(model, data)
+
+    agotado = any(mot == "AGOTADO_REARMES" for _p, _ok, mot in motivos_rearme)
+    print("AGOTADO_REARMES test:", {"agotado": agotado, "rearmes_hechos": vig.rearme.rearmes_hechos, "motivos": motivos_rearme})
+    return {"agotado": agotado, "rearmes_hechos": vig.rearme.rearmes_hechos, "motivos": motivos_rearme}
+
+
+def ejecutar_prueba_sensor_congelado(xml_path: str | None = None) -> dict:
+    """Verifica que un sensor congelado con salto grande dispara BLOQUEO_3_ACOPLO en arranque."""
+    if banco.mujoco is None:
+        raise RuntimeError("Instala mujoco para ejecutar esta prueba.")
+
+    model = (
+        banco.mujoco.MjModel.from_xml_path(xml_path)
+        if xml_path
+        else banco.mujoco.MjModel.from_xml_string(banco.XML_MINIMO_6_ACT)
+    )
+    data = banco.mujoco.MjData(model)
+    for j in range(min(int(model.nq), banco.NODOS)):
+        data.qpos[j] = 1.2
+    banco.mujoco.mj_forward(model, data)
+
+    lect = banco.leer_lecturas_mujoco(model, data)
+    # Fuerza un valor fuera de rango para disparar fallo_sensor en el anillo
+    lect[banco.FAMILIAS_ARRANQUE[0]] = 25.0
+
+    cero_escrito = []
+    boot = banco.arrancar_hardware_taad(
+        lect,
+        {k: 20.0 for k in banco.FAMILIAS_ARRANQUE},
+        lambda v: cero_escrito.append(list(v)),
+    )
+    bloqueado = (not boot.ok) and boot.motivo.startswith("BLOQUEO_3_ACOPLO")
+    print("SENSOR_CONGELADO test:", {"ok": boot.ok, "motivo": boot.motivo, "cero_escrito": bool(cero_escrito)})
+    return {"ok": boot.ok, "motivo": boot.motivo, "bloqueado": bloqueado}
