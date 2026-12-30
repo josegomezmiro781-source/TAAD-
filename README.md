@@ -1,3 +1,11 @@
+# TAAD TRIADA
+
+Security and stability software. Bench test phase completed.
+
+Looking for collaborators or laboratories for hardware validation. If you are interested in coordinating a test, please get in touch.
+
+
+
 # TAAD
 
 Control determinista de 6 nodos, vigilancia de enlace, caja negra, rearme controlado y banco de pruebas para MuJoCo.
